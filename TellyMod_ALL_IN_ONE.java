@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockFalling;
+import net.minecraft.block.BlockGlass;
+import net.minecraft.block.BlockStainedGlass;
 import net.minecraft.block.ITileEntityProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -11,6 +13,7 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -40,7 +43,7 @@ public class TellyMod {
 
     public static final String MODID = "tellymod";
     public static final String NAME = "Telly Mod by DragonEus";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.0.2";
     public static final Logger LOGGER = LogManager.getLogger("TellyMod");
 
     public static TellyConfig config;
@@ -61,6 +64,7 @@ public class TellyMod {
         ClientRegistry.registerKeyBinding(settingsKey);
 
         MinecraftForge.EVENT_BUS.register(new TellyController());
+        LOGGER.info("Telly Mod by DragonEus " + VERSION + " initialised (keys registered, events registered)");
     }
 
     public static class TellyConfig {
@@ -72,7 +76,7 @@ public class TellyMod {
         public boolean enabled = true;
         public int triggerDistance = 4;
         public boolean restoreCamera = true;
-        public float rotationSpeed = 120.0F;
+        public float rotationSpeed = 180.0F;
         public int placeDelay = 2;
         public boolean stopOnFall = true;
 
@@ -84,11 +88,11 @@ public class TellyMod {
             try {
                 cfg.load();
                 enabled = cfg.getBoolean("enabled", CAT, true, "Master switch for Auto Telly");
-                triggerDistance = cfg.getInt("triggerDistance", CAT, 4, 1, 32,
-                        "Blocks to travel after activation before Telly starts");
+                triggerDistance = cfg.getInt("triggerDistance", CAT, 4, 0, 32,
+                        "Blocks to travel after activation before Telly starts (0 = start immediately)");
                 restoreCamera = cfg.getBoolean("restoreCamera", CAT, true,
                         "Instantly restore original yaw/pitch when Auto Telly stops");
-                rotationSpeed = cfg.getFloat("rotationSpeed", CAT, 120.0F, 5.0F, 180.0F,
+                rotationSpeed = cfg.getFloat("rotationSpeed", CAT, 180.0F, 5.0F, 180.0F,
                         "Max camera rotation per tick in degrees (180 = instant)");
                 placeDelay = cfg.getInt("placeDelay", CAT, 2, 1, 4,
                         "Air ticks to wait after jumping before aiming at the next block");
@@ -108,7 +112,7 @@ public class TellyMod {
                 cfg.get(CAT, "enabled", true).set(enabled);
                 cfg.get(CAT, "triggerDistance", 4).set(triggerDistance);
                 cfg.get(CAT, "restoreCamera", true).set(restoreCamera);
-                cfg.get(CAT, "rotationSpeed", 120.0D).set((double) rotationSpeed);
+                cfg.get(CAT, "rotationSpeed", 180.0D).set((double) rotationSpeed);
                 cfg.get(CAT, "placeDelay", 2).set(placeDelay);
                 cfg.get(CAT, "stopOnFall", true).set(stopOnFall);
                 cfg.save();
@@ -150,6 +154,8 @@ public class TellyMod {
         private boolean aimedLastTick;
         private boolean keysForced;
         private int placedCount;
+        private String debug = "";
+        private String failReason = "";
 
         private static final class Placement {
             final BlockPos neighbor;
@@ -206,18 +212,27 @@ public class TellyMod {
                 status = "\u00a77Auto Telly: \u00a7cOFF";
             } else if (state == State.ARMED) {
                 status = "\u00a77Auto Telly: \u00a7eARMED \u00a7f" + String.format("%.1f", travelled)
-                        + "/" + TellyMod.config.triggerDistance;
+                        + "/" + TellyMod.config.triggerDistance + " blocks";
             } else {
                 status = "\u00a77Auto Telly: \u00a7aON \u00a77(" + placedCount + " blocks)";
             }
 
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
             FontRenderer fr = mc.fontRendererObj;
             int w = Math.max(fr.getStringWidth(title), fr.getStringWidth(status));
             int x = 6;
             int y = 6;
-            Gui.drawRect(x - 3, y - 3, x + w + 3, y + 2 * 10 + 1, 0x80000000);
+            String line3 = (state == State.TELLY) ? "\u00a77" + debug : null;
+            if (line3 != null) {
+                w = Math.max(w, fr.getStringWidth(line3));
+            }
+            int lines = (line3 != null) ? 3 : 2;
+            Gui.drawRect(x - 3, y - 3, x + w + 3, y + lines * 10 + 1, 0x80000000);
             fr.drawStringWithShadow(title, x, y, 0xFFFFFF);
             fr.drawStringWithShadow(status, x, y + 10, 0xFFFFFF);
+            if (line3 != null) {
+                fr.drawStringWithShadow(line3, x, y + 20, 0xFFFFFF);
+            }
         }
 
         // -------------------------------------------------------------------- tick
@@ -240,6 +255,9 @@ public class TellyMod {
                     stop(false, null);
                 }
                 lastPlayer = p;
+                chat(p, "Telly Mod by DragonEus loaded. "
+                        + Keyboard.getKeyName(TellyMod.activateKey.getKeyCode()) + " = on/off, "
+                        + Keyboard.getKeyName(TellyMod.settingsKey.getKeyCode()) + " = settings");
             }
 
             // While any GUI is open: give control back, discard queued key presses.
@@ -311,7 +329,7 @@ public class TellyMod {
                 runYaw = p.rotationYaw;
                 runPitch = p.rotationPitch;
                 airTicks = 0;
-                baseY = MathHelper.floor_double(p.posY) - 1;
+                baseY = MathHelper.floor_double(p.posY + 0.001D) - 1;
                 aimedLastTick = false;
                 placedCount = 0;
                 state = State.TELLY;
@@ -328,7 +346,7 @@ public class TellyMod {
 
             if (p.onGround) {
                 airTicks = 0;
-                baseY = MathHelper.floor_double(p.posY) - 1;
+                baseY = MathHelper.floor_double(p.posY + 0.001D) - 1;
             } else {
                 airTicks++;
             }
@@ -342,6 +360,14 @@ public class TellyMod {
                 placement = findPlacement(p);
             }
 
+            if (p.onGround) {
+                debug = "on ground, jumping";
+            } else if (airTicks < cfg.placeDelay) {
+                debug = "in air, waiting";
+            } else if (placement == null) {
+                debug = failReason;
+            }
+
             float wantYaw = runYaw;
             float wantPitch = runPitch;
             if (placement != null) {
@@ -351,6 +377,10 @@ public class TellyMod {
             }
 
             boolean reached = rotateToward(p, wantYaw, wantPitch, cfg.rotationSpeed);
+
+            if (placement != null) {
+                debug = reached ? (aimedLastTick ? "placing block" : "aimed, placing next tick") : "aiming camera";
+            }
 
             // Place only after the aimed rotation has already been sent to the server for one tick.
             if (placement != null && reached && aimedLastTick) {
@@ -434,6 +464,7 @@ public class TellyMod {
         private Placement findPlacement(EntityPlayerSP p) {
             BlockPos target = new BlockPos(MathHelper.floor_double(p.posX), baseY, MathHelper.floor_double(p.posZ));
             if (!isReplaceable(target)) {
+                failReason = "floor below you is solid (nothing to place)";
                 return null;
             }
 
@@ -470,6 +501,9 @@ public class TellyMod {
                     best = new Placement(neighbor, face, hit);
                 }
             }
+            if (best == null) {
+                failReason = "gap below, but no solid block next to it in reach";
+            }
             return best;
         }
 
@@ -480,7 +514,7 @@ public class TellyMod {
 
         private boolean isSolidSupport(BlockPos pos) {
             Block block = mc.theWorld.getBlockState(pos).getBlock();
-            return block.getMaterial().isSolid() && block.isFullCube();
+            return block.getMaterial().isSolid() && isFullBlock(block);
         }
 
         private float[] rotationsTo(EntityPlayerSP p, Vec3 hit) {
@@ -519,17 +553,22 @@ public class TellyMod {
                     placement.neighbor, placement.face, placement.hit)) {
                 p.swingItem();
                 placedCount++;
+                debug = "placed block #" + placedCount;
             }
         }
 
         // ---------------------------------------------------------------- blocks
+
+        private static boolean isFullBlock(Block block) {
+            return block.isFullCube() || block instanceof BlockGlass || block instanceof BlockStainedGlass;
+        }
 
         private static boolean isBuildBlock(ItemStack stack) {
             if (stack == null || stack.stackSize <= 0 || !(stack.getItem() instanceof ItemBlock)) {
                 return false;
             }
             Block block = ((ItemBlock) stack.getItem()).getBlock();
-            return block.isFullCube() && !(block instanceof BlockFalling) && !(block instanceof ITileEntityProvider);
+            return isFullBlock(block) && !(block instanceof BlockFalling) && !(block instanceof ITileEntityProvider);
         }
 
         private boolean hasBlocks(EntityPlayerSP p) {
@@ -651,7 +690,7 @@ public class TellyMod {
             btnKey.displayString = waitingForKey
                     ? "Activation key: > press a key <"
                     : "Activation key: " + Keyboard.getKeyName(TellyMod.activateKey.getKeyCode());
-            btnDist.displayString = "Start distance: " + c.triggerDistance + " blocks";
+            btnDist.displayString = "Start distance: " + (c.triggerDistance == 0 ? "instant" : c.triggerDistance + " blocks");
             btnRestore.displayString = "Restore camera on stop: " + (c.restoreCamera ? "\u00a7aON" : "\u00a7cOFF");
             btnSpeed.displayString = "Camera speed: " + Math.round(c.rotationSpeed) + " deg/tick";
             btnDelay.displayString = "Aim delay: " + c.placeDelay + " ticks";
@@ -675,10 +714,10 @@ public class TellyMod {
                     c.stopOnFall = !c.stopOnFall;
                     break;
                 case ID_DIST_MINUS:
-                    c.triggerDistance = MathHelper.clamp_int(c.triggerDistance - 1, 1, 32);
+                    c.triggerDistance = MathHelper.clamp_int(c.triggerDistance - 1, 0, 32);
                     break;
                 case ID_DIST_PLUS:
-                    c.triggerDistance = MathHelper.clamp_int(c.triggerDistance + 1, 1, 32);
+                    c.triggerDistance = MathHelper.clamp_int(c.triggerDistance + 1, 0, 32);
                     break;
                 case ID_SPEED_MINUS:
                     c.rotationSpeed = MathHelper.clamp_float(c.rotationSpeed - 10.0F, 5.0F, 180.0F);

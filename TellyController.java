@@ -2,11 +2,14 @@ package com.dragoneus.tellymod;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockFalling;
+import net.minecraft.block.BlockGlass;
+import net.minecraft.block.BlockStainedGlass;
 import net.minecraft.block.ITileEntityProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -54,6 +57,8 @@ public class TellyController {
     private boolean aimedLastTick;
     private boolean keysForced;
     private int placedCount;
+    private String debug = "";
+    private String failReason = "";
 
     private static final class Placement {
         final BlockPos neighbor;
@@ -110,18 +115,27 @@ public class TellyController {
             status = "\u00a77Auto Telly: \u00a7cOFF";
         } else if (state == State.ARMED) {
             status = "\u00a77Auto Telly: \u00a7eARMED \u00a7f" + String.format("%.1f", travelled)
-                    + "/" + TellyMod.config.triggerDistance;
+                    + "/" + TellyMod.config.triggerDistance + " blocks";
         } else {
             status = "\u00a77Auto Telly: \u00a7aON \u00a77(" + placedCount + " blocks)";
         }
 
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         FontRenderer fr = mc.fontRendererObj;
         int w = Math.max(fr.getStringWidth(title), fr.getStringWidth(status));
         int x = 6;
         int y = 6;
-        Gui.drawRect(x - 3, y - 3, x + w + 3, y + 2 * 10 + 1, 0x80000000);
+        String line3 = (state == State.TELLY) ? "\u00a77" + debug : null;
+        if (line3 != null) {
+            w = Math.max(w, fr.getStringWidth(line3));
+        }
+        int lines = (line3 != null) ? 3 : 2;
+        Gui.drawRect(x - 3, y - 3, x + w + 3, y + lines * 10 + 1, 0x80000000);
         fr.drawStringWithShadow(title, x, y, 0xFFFFFF);
         fr.drawStringWithShadow(status, x, y + 10, 0xFFFFFF);
+        if (line3 != null) {
+            fr.drawStringWithShadow(line3, x, y + 20, 0xFFFFFF);
+        }
     }
 
     // -------------------------------------------------------------------- tick
@@ -144,6 +158,9 @@ public class TellyController {
                 stop(false, null);
             }
             lastPlayer = p;
+            chat(p, "Telly Mod by DragonEus loaded. "
+                    + Keyboard.getKeyName(TellyMod.activateKey.getKeyCode()) + " = on/off, "
+                    + Keyboard.getKeyName(TellyMod.settingsKey.getKeyCode()) + " = settings");
         }
 
         // While any GUI is open: give control back, discard queued key presses.
@@ -215,7 +232,7 @@ public class TellyController {
             runYaw = p.rotationYaw;
             runPitch = p.rotationPitch;
             airTicks = 0;
-            baseY = MathHelper.floor_double(p.posY) - 1;
+            baseY = MathHelper.floor_double(p.posY + 0.001D) - 1;
             aimedLastTick = false;
             placedCount = 0;
             state = State.TELLY;
@@ -232,7 +249,7 @@ public class TellyController {
 
         if (p.onGround) {
             airTicks = 0;
-            baseY = MathHelper.floor_double(p.posY) - 1;
+            baseY = MathHelper.floor_double(p.posY + 0.001D) - 1;
         } else {
             airTicks++;
         }
@@ -246,6 +263,14 @@ public class TellyController {
             placement = findPlacement(p);
         }
 
+        if (p.onGround) {
+            debug = "on ground, jumping";
+        } else if (airTicks < cfg.placeDelay) {
+            debug = "in air, waiting";
+        } else if (placement == null) {
+            debug = failReason;
+        }
+
         float wantYaw = runYaw;
         float wantPitch = runPitch;
         if (placement != null) {
@@ -255,6 +280,10 @@ public class TellyController {
         }
 
         boolean reached = rotateToward(p, wantYaw, wantPitch, cfg.rotationSpeed);
+
+        if (placement != null) {
+            debug = reached ? (aimedLastTick ? "placing block" : "aimed, placing next tick") : "aiming camera";
+        }
 
         // Place only after the aimed rotation has already been sent to the server for one tick.
         if (placement != null && reached && aimedLastTick) {
@@ -338,6 +367,7 @@ public class TellyController {
     private Placement findPlacement(EntityPlayerSP p) {
         BlockPos target = new BlockPos(MathHelper.floor_double(p.posX), baseY, MathHelper.floor_double(p.posZ));
         if (!isReplaceable(target)) {
+            failReason = "floor below you is solid (nothing to place)";
             return null;
         }
 
@@ -374,6 +404,9 @@ public class TellyController {
                 best = new Placement(neighbor, face, hit);
             }
         }
+        if (best == null) {
+            failReason = "gap below, but no solid block next to it in reach";
+        }
         return best;
     }
 
@@ -384,7 +417,7 @@ public class TellyController {
 
     private boolean isSolidSupport(BlockPos pos) {
         Block block = mc.theWorld.getBlockState(pos).getBlock();
-        return block.getMaterial().isSolid() && block.isFullCube();
+        return block.getMaterial().isSolid() && isFullBlock(block);
     }
 
     private float[] rotationsTo(EntityPlayerSP p, Vec3 hit) {
@@ -423,17 +456,22 @@ public class TellyController {
                 placement.neighbor, placement.face, placement.hit)) {
             p.swingItem();
             placedCount++;
+            debug = "placed block #" + placedCount;
         }
     }
 
     // ---------------------------------------------------------------- blocks
+
+    private static boolean isFullBlock(Block block) {
+        return block.isFullCube() || block instanceof BlockGlass || block instanceof BlockStainedGlass;
+    }
 
     private static boolean isBuildBlock(ItemStack stack) {
         if (stack == null || stack.stackSize <= 0 || !(stack.getItem() instanceof ItemBlock)) {
             return false;
         }
         Block block = ((ItemBlock) stack.getItem()).getBlock();
-        return block.isFullCube() && !(block instanceof BlockFalling) && !(block instanceof ITileEntityProvider);
+        return isFullBlock(block) && !(block instanceof BlockFalling) && !(block instanceof ITileEntityProvider);
     }
 
     private boolean hasBlocks(EntityPlayerSP p) {

@@ -27,7 +27,7 @@ jobs:
           cp -r src mdk/src
           cd mdk
           sed -i 's#http://files.minecraftforge.net/maven#https://maven.minecraftforge.net/#g' build.gradle
-          sed -i 's#^version *=.*#version = "1.0.0"#' build.gradle
+          sed -i 's#^version *=.*#version = "1.0.2"#' build.gradle
           sed -i 's#^group *=.*#group = "com.dragoneus.tellymod"#' build.gradle
           sed -i 's#^archivesBaseName *=.*#archivesBaseName = "TellyMod-by-DragonEus"#' build.gradle
           chmod +x gradlew
@@ -36,8 +36,21 @@ jobs:
         working-directory: mdk
         run: ./gradlew setupDecompWorkspace build --no-daemon
 
-      - name: Upload jar
+      - name: Verify jar is a real mod
+        run: |
+          cd mdk/build/libs
+          ls -la
+          JAR=$(ls *.jar | grep -v -e sources -e dev | head -1)
+          echo "Checking $JAR"
+          unzip -l "$JAR" | grep -E "mcmod.info|com/dragoneus/tellymod/TellyMod.class"
+          unzip -l "$JAR" | grep -q "com/dragoneus/tellymod/TellyMod.class" || { echo "MOD CLASS MISSING"; exit 1; }
+          unzip -l "$JAR" | grep -q "mcmod.info" || { echo "mcmod.info MISSING"; exit 1; }
+
+      - name: Upload jar (only the real mod jar)
         uses: actions/upload-artifact@v4
         with:
           name: TellyMod-by-DragonEus
-          path: mdk/build/libs/*.jar
+          path: |
+            mdk/build/libs/*.jar
+            !mdk/build/libs/*-sources.jar
+            !mdk/build/libs/*-dev.jar

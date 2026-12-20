@@ -91,7 +91,7 @@ public class TellySettingsGui extends GuiScreen {
         btnKey.displayString = waitingForKey
                 ? "Activation key: > press a key <"
                 : "Activation key: " + Keyboard.getKeyName(TellyMod.activateKey.getKeyCode());
-        btnDist.displayString = "Start distance: " + c.triggerDistance + " blocks";
+        btnDist.displayString = "Start distance: " + (c.triggerDistance == 0 ? "instant" : c.triggerDistance + " blocks");
         btnRestore.displayString = "Restore camera on stop: " + (c.restoreCamera ? "\u00a7aON" : "\u00a7cOFF");
         btnSpeed.displayString = "Camera speed: " + Math.round(c.rotationSpeed) + " deg/tick";
         btnDelay.displayString = "Aim delay: " + c.placeDelay + " ticks";
@@ -115,10 +115,10 @@ public class TellySettingsGui extends GuiScreen {
                 c.stopOnFall = !c.stopOnFall;
                 break;
             case ID_DIST_MINUS:
-                c.triggerDistance = MathHelper.clamp_int(c.triggerDistance - 1, 1, 32);
+                c.triggerDistance = MathHelper.clamp_int(c.triggerDistance - 1, 0, 32);
                 break;
             case ID_DIST_PLUS:
-                c.triggerDistance = MathHelper.clamp_int(c.triggerDistance + 1, 1, 32);
+                c.triggerDistance = MathHelper.clamp_int(c.triggerDistance + 1, 0, 32);
                 break;
             case ID_SPEED_MINUS:
                 c.rotationSpeed = MathHelper.clamp_float(c.rotationSpeed - 10.0F, 5.0F, 180.0F);
